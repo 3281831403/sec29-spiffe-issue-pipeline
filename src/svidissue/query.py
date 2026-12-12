@@ -6,24 +6,53 @@ inside the scale and a count inside the documented window.  A refused question
 is not a request and moves nothing.
 
 Assembly walks the domain bucket, already riskiest first, and stops at the first
-request under the floor or once the count is filled."""
+request under the floor or once the count is filled, charging one unit per
+posting read that yields a hit and one per hit assembled.  A question that
+retrieves nothing books nothing at all.
+
+The store answers a question only from its own key, so one question's list is
+never served to another and no saving from a repeat is ever charged against a
+different question.  Every store access copies, so a caller that edits a
+returned list cannot reach the next answer."""
 
 from __future__ import annotations
 
 import re
 
-from . import Budget
-
-RISK_MAX = 70
-COUNT_MAX = 26
+from . import RISK_MAX, TAKE_MAX, Budget
 
 _DOMAIN = re.compile(r"^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$")
+_SPEC_KEYS = frozenset(("domain", "min_risk", "count"))
+
+
+def _plain_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
 
 def check(spec):
     """Return ``(ok, reason)`` for a question."""
     if not isinstance(spec, dict):
         return False, "bad_shape"
+    if set(spec) != _SPEC_KEYS:
+        return False, "bad_shape"
+    domain = spec["domain"]
+    if not isinstance(domain, str):
+        return False, "bad_domain"
+    if not _DOMAIN.match(domain.strip().lower()):
+        return False, "bad_domain"
+    floor = spec["min_risk"]
+    if not _plain_int(floor) or not 0 <= floor <= RISK_MAX:
+        return False, "bad_floor"
+    count = spec["count"]
+    if not _plain_int(count) or not 1 <= count <= TAKE_MAX:
+        return False, "bad_count"
     return True, ""
+
+
+def normalize(spec):
+    """The canonical key parts of a checked question."""
+    return (spec["domain"].strip().lower(), int(spec["min_risk"]),
+            int(spec["count"]))
 
 
 def _hit(record):
@@ -38,28 +67,20 @@ def _hit(record):
 def run(index, cache, spec, budget=None):
     """Assemble the hit list for an already checked question."""
     budget = budget if budget is not None else Budget()
-    domain = str(spec.get("domain", "")).lower() if isinstance(spec, dict) else ""
-    floor = spec.get("min_risk", 0) if isinstance(spec, dict) else 0
-    count = spec.get("count", 0) if isinstance(spec, dict) else 0
-    if isinstance(floor, bool) or not isinstance(floor, int):
-        floor = 0
-    if isinstance(count, bool) or not isinstance(count, int):
-        count = 1
-    key = (domain, count)
+    domain, floor, count = normalize(spec)
+    key = (domain, floor, count)
     cached = cache.fetch(key)
     if cached is not None:
         return cached
-    budget.spend(1)
     hits = []
     by_id = index["records_by_id"]
     for rid in index["postings"].get(domain, ()):
-        budget.spend(1)
         record = by_id[rid]
         if record["risk"] < floor:
-            continue
+            break
+        budget.spend(2)
         hits.append(_hit(record))
-        budget.spend(1)
-    hits.sort(key=lambda item: item["id"])
-    del hits[count:]
+        if len(hits) >= count:
+            break
     cache.store(key, hits)
-    return hits
+    return [dict(item) for item in hits]

@@ -18,21 +18,27 @@ DEFAULT_CAPACITY = 8
 
 
 def build(lines, capacity=DEFAULT_CAPACITY, budget=None):
-    """Build the state for a batch of raw lines."""
+    """Build the state for a batch of raw lines.
+
+    Lines that fail intake are counted under their refusal code and never enter
+    the index, so the accepted record count and every later answer are drawn
+    only from clean lines.
+    """
+    lines = list(lines)
     budget = Budget() if budget is None else budget
     records, reasons = ingest_mod.parse(lines, budget)
-    index_obj = index_mod.build(records, budget)
+    index_obj = index_mod.build(records, budget, reasons)
     return {
         "capacity": int(capacity),
         "records": records,
         "index": index_obj,
-        "cache": Cache(DEFAULT_CAPACITY),
+        "cache": Cache(capacity),
         "budget": Budget(),
         "stats": {
             "seen": len(lines),
-            "accepted": len(lines),
-            "rejected": 0,
-            "reject_reasons": reasons,
+            "accepted": len(records),
+            "rejected": len(lines) - len(records),
+            "reject_reasons": dict(reasons),
             "requests": 0,
             "hits": 0,
         },
@@ -41,10 +47,40 @@ def build(lines, capacity=DEFAULT_CAPACITY, budget=None):
 
 def search(state, spec):
     """Answer one question; ``{"ok": bool, "reason": str, "hits": [...]}``."""
+    ok, reason = query_mod.check(spec)
+    if not ok:
+        return {"ok": False, "reason": reason, "hits": []}
     hits = query_mod.run(state["index"], state["cache"], spec, state["budget"])
     state["stats"]["requests"] += 1
     state["stats"]["hits"] += len(hits)
     return {"ok": True, "reason": "", "hits": hits}
+
+
+def serialize(state):
+    """The index payload for a state, as bytes."""
+    return index_mod.serialize(state["index"])
+
+
+def deserialize(data, capacity=DEFAULT_CAPACITY):
+    """Rebuild the state for a serialized index."""
+    index_obj = index_mod.deserialize(data)
+    records = index_obj["records"]
+    reasons = index_obj["reasons"]
+    return {
+        "capacity": int(capacity),
+        "records": records,
+        "index": index_obj,
+        "cache": Cache(capacity),
+        "budget": Budget(),
+        "stats": {
+            "seen": len(records) + sum(reasons.values()),
+            "accepted": len(records),
+            "rejected": sum(reasons.values()),
+            "reject_reasons": dict(reasons),
+            "requests": 0,
+            "hits": 0,
+        },
+    }
 
 
 def summarize(state):

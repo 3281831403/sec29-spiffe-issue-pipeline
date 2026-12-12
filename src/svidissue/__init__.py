@@ -24,6 +24,27 @@ __all__ = ["Budget", "__version__"]
 
 __version__ = "1"
 
+# Intake limits, shared by the parser and the query side so one definition of
+# "a well formed value" serves both directions of the pipeline.
+STAMP_LO = 1600000000
+STAMP_HI = 1900000000
+STAMP_DIGITS = 10
+RISK_MAX = 70
+RISK_MIN = 0
+TTL_LO = 60
+TTL_HI = 86400
+TTL_DIGITS = 5
+LONG_TTL = 43200
+MID_TTL = 21600
+SHORT_TTL = 300
+TAKE_MAX = 26
+KEYS = ("k8s", "unix", "docker", "aws")
+
+# A refused intake line carries one of exactly these reasons.  The order is the
+# order the parser tests them in, and the report counts every one of them.
+REASONS = ("bad_fields", "bad_stamp", "bad_domain",
+           "bad_workload", "bad_selectors", "bad_ttl")
+
 
 class Budget:
     """Accumulates abstract work units for the stages that touch items."""
